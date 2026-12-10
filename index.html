@@ -1,4 +1,65 @@
-const firebaseConfig = {
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>School Quiz Battle KK</title>
+  <style>
+    body { font-family: Arial, sans-serif; background: #0f1226; color: #fff; max-width: 480px; margin: 0 auto; padding: 20px; }
+    h1 { text-align: center; margin-bottom: 4px; }
+    .sub { text-align: center; color: #aab; margin-top: 0; }
+    .card { background: #1b2040; padding: 16px; border-radius: 14px; margin-top: 16px; }
+    select, input { width: 100%; padding: 12px; font-size: 16px; border-radius: 8px; border: none; margin-top: 8px; box-sizing: border-box; }
+    button { width: 100%; padding: 12px; font-size: 16px; border: none; border-radius: 10px; background: #ffb400; font-weight: bold; margin-top: 10px; }
+    button.option { background: #2c3366; color: #fff; text-align: left; font-weight: normal; }
+    button.right { background: #2e9e5b; }
+    button.wrong { background: #c0392b; }
+    .hidden { display: none; }
+    .row { display: flex; justify-content: space-between; padding: 10px 0; border-bottom: 1px solid #2c3366; }
+    .small { color: #aab; font-size: 13px; }
+  </style>
+</head>
+<body>
+  <h1>School Quiz Battle</h1>
+  <p class="sub">Kota Kinabalu: whose school is the smartest?</p>
+
+  <div id="startScreen" class="card">
+    <label>Pick your school
+      <select id="school"></select>
+    </label>
+    <label>Your nickname (no real name needed)
+      <input id="nick" maxlength="15" placeholder="e.g. QuizKing">
+    </label>
+    <button onclick="startQuiz()">Start the quiz</button>
+    <button onclick="showBoard()" style="background:#2c3366;color:#fff;">See the leaderboard</button>
+  </div>
+
+  <div id="quizScreen" class="card hidden">
+    <div class="small" id="progress"></div>
+    <h3 id="question"></h3>
+    <div id="options"></div>
+  </div>
+
+  <div id="resultScreen" class="card hidden">
+    <h2 id="resultText"></h2>
+    <p id="resultSub"></p>
+    <button onclick="showBoard()">See the leaderboard</button>
+    <button onclick="goHome()" style="background:#2c3366;color:#fff;">Play again</button>
+  </div>
+
+  <div id="boardScreen" class="card hidden">
+    <h2>Leaderboard</h2>
+    <div id="board"></div>
+    <p class="small" id="boardNote">Shared scoreboard: everyone sees the same scores.</p>
+    <button onclick="goHome()">Back</button>
+  </div>
+
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+    import { getDatabase, ref, runTransaction, onValue } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js";
+
+    // ===== YOUR CONFIG HERE: replace this block with your own firebaseConfig =====
+    const firebaseConfig = {
   apiKey: "AIzaSyAOT6GHHQ3d09EbsvZ1V3MlqpuAB1voK2g",
   authDomain: "quiz-kk-742b1.firebaseapp.com",
   databaseURL: "https://quiz-kk-742b1-default-rtdb.asia-southeast1.firebasedatabase.app",
@@ -10,3 +71,104 @@ const firebaseConfig = {
 
 // Initialize Firebase
 const app = initializeApp(firebaseConfig);
+    // ===== END OF YOUR CONFIG =====
+
+    const app = initializeApp(firebaseConfig);
+    const db = getDatabase(app);
+
+    const schools = ["SM La Salle", "KK High School", "SM Shan Tao", "SM Taman Tun Fuad", "SM Lok Yuk", "SMK Likas"];
+    const keyOf = name => name.replace(/[^A-Za-z0-9]/g, "_");
+
+    const allQuestions = [
+      { q: "What is the capital of Malaysia?", o: ["Kuala Lumpur", "Putrajaya", "Johor Bahru", "Kota Kinabalu"], a: 0 },
+      { q: "What is the highest mountain in Malaysia?", o: ["Mount Tahan", "Mount Kinabalu", "Mount Ophir", "Mount Trusmadi"], a: 1 },
+      { q: "What is 12 x 12?", o: ["124", "134", "144", "154"], a: 2 },
+      { q: "Which planet is known as the Red Planet?", o: ["Venus", "Jupiter", "Mars", "Saturn"], a: 2 },
+      { q: "What gas do plants take in from the air?", o: ["Oxygen", "Carbon dioxide", "Nitrogen", "Helium"], a: 1 },
+      { q: "What is the chemical symbol for water?", o: ["H2O", "CO2", "O2", "NaCl"], a: 0 },
+      { q: "How many sides does a hexagon have?", o: ["5", "6", "7", "8"], a: 1 },
+      { q: "Which ocean is the largest?", o: ["Atlantic", "Indian", "Arctic", "Pacific"], a: 3 },
+      { q: "What is the square root of 81?", o: ["7", "8", "9", "10"], a: 2 },
+      { q: "Which animal is known as the king of the jungle?", o: ["Tiger", "Lion", "Elephant", "Bear"], a: 1 }
+    ];
+
+    let current = 0, score = 0, mySchool = "", myNick = "", locked = false;
+    let totals = {};
+
+    const select = document.getElementById("school");
+    schools.forEach(s => { const op = document.createElement("option"); op.value = s; op.textContent = s; select.appendChild(op); });
+
+    onValue(ref(db, "totals"), snap => {
+      totals = snap.val() || {};
+      if (!document.getElementById("boardScreen").classList.contains("hidden")) drawBoard();
+    }, () => {
+      document.getElementById("boardNote").textContent = "Could not reach the shared scoreboard. Check your Firebase config and rules.";
+    });
+
+    function show(id) {
+      ["startScreen", "quizScreen", "resultScreen", "boardScreen"].forEach(x => document.getElementById(x).classList.add("hidden"));
+      document.getElementById(id).classList.remove("hidden");
+    }
+
+    window.startQuiz = function () {
+      mySchool = select.value;
+      myNick = document.getElementById("nick").value.trim() || "Player";
+      current = 0; score = 0;
+      show("quizScreen");
+      showQuestion();
+    };
+
+    function showQuestion() {
+      locked = false;
+      const item = allQuestions[current];
+      document.getElementById("progress").textContent = mySchool + " | Question " + (current + 1) + " of " + allQuestions.length;
+      document.getElementById("question").textContent = item.q;
+      const box = document.getElementById("options");
+      box.innerHTML = "";
+      item.o.forEach((text, i) => {
+        const b = document.createElement("button");
+        b.className = "option";
+        b.textContent = text;
+        b.onclick = () => answer(i, b);
+        box.appendChild(b);
+      });
+    }
+
+    function answer(i, btn) {
+      if (locked) return;
+      locked = true;
+      const item = allQuestions[current];
+      const buttons = document.querySelectorAll("#options button");
+      buttons[item.a].classList.add("right");
+      if (i === item.a) { score += 10; } else { btn.classList.add("wrong"); }
+      setTimeout(() => {
+        current++;
+        if (current < allQuestions.length) { showQuestion(); } else { finish(); }
+      }, 900);
+    }
+
+    function finish() {
+      runTransaction(ref(db, "totals/" + keyOf(mySchool)), current => (current || 0) + score);
+      document.getElementById("resultText").textContent = myNick + ", you scored " + score + " out of " + (allQuestions.length * 10);
+      document.getElementById("resultSub").textContent = score + " points added to " + mySchool + "!";
+      show("resultScreen");
+    }
+
+    function drawBoard() {
+      const list = schools.map(s => ({ name: s, pts: totals[keyOf(s)] || 0 })).sort((a, b) => b.pts - a.pts);
+      const board = document.getElementById("board");
+      board.innerHTML = "";
+      list.forEach((item, idx) => {
+        const row = document.createElement("div");
+        row.className = "row";
+        const crown = idx === 0 && item.pts > 0 ? " \uD83D\uDC51" : "";
+        row.innerHTML = "<span>" + (idx + 1) + ". " + item.name + crown + "</span><strong>" + item.pts + "</strong>";
+        board.appendChild(row);
+      });
+    }
+
+    window.showBoard = function () { drawBoard(); show("boardScreen"); };
+    window.goHome = function () { show("startScreen"); };
+  </script>
+</body>
+</html>
